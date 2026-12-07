@@ -25,12 +25,14 @@ The generated `.ex5` and compiler `.log` files are ignored by git.
 - For each consecutive bar pair, computes `gap - chart timeframe`. An excess of **45 minutes or more** marks the later bar as a rollover.
 - Draws one `OBJ_VLINE` at that bar's open time (server time, no conversion), named `CME_SESSION_YYYYMMDD_HHMM`.
 - Lines are black, dashed, 1 px wide, foreground, non-selectable, and hidden from the object list.
-- Rescans only on initialization, a bar-count change, or a newest-bar open time change, not on every tick.
-- Removes its own prefix objects older than the lookback, and removes all `CME_SESSION_` objects when the indicator is deleted.
+- Rescans on initialization, a bar-count change, a newest-bar open time change, or a history reload (`prev_calculated` resetting from a positive value to zero), not on every tick.
+- After each rescan, reconciles its objects: any `CME_SESSION_` object that does not correspond to a currently detected rollover is removed. This removes lines whose gaps disappeared after history was backfilled or corrected, as well as lines older than the lookback.
+- Removes all `CME_SESSION_` objects when the indicator is deleted.
 
 ## Limitations
 
 - **H2, H4, and higher timeframes are a silent no-op.** A bar longer than the 60-minute halt hides the daily gap; detecting only weekend and holiday gaps would be misleading. On these timeframes the indicator removes any prior `CME_SESSION_` objects and draws nothing.
+- **Do not attach multiple copies of this indicator to the same chart.** Object names and prefix cleanup are chart-global, so copies would overwrite or delete each other's lines.
 - Lookback, threshold, colors, and line style are fixed. There are no inputs.
 - No holiday or early-close calendar. Any gap with at least 45 minutes of excess produces a line, including data outages.
 - Intended for products with a 60-minute daily halt and servers whose UTC offset is a whole hour.

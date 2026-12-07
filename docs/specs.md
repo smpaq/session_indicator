@@ -142,7 +142,7 @@ Rescan when either of these is true:
 
 Do not rescan on every tick.
 
-A rescan processes consecutive bar pairs from the oldest bar within the 30-day lookback through the newest bar. Lines are created or refreshed idempotently. Lines older than the lookback start are removed.
+A rescan processes consecutive bar pairs from the oldest bar within the 30-day lookback through the newest bar. Lines are created or refreshed idempotently. Lines older than the lookback start are removed. After scanning, remove any prefix object within the lookback that does not correspond to a detected rollover time.
 
 A full rescan of 30 days of M1 bars is acceptable once per new bar. It must not run on every tick.
 

@@ -7,6 +7,8 @@
 //|                                                                  |
 //|  Full specification: docs/specs.md                                |
 //+------------------------------------------------------------------+
+#property version     "1.01"
+#property description "CME trading-day boundary lines on intraday charts (M1-H1)."
 #property indicator_chart_window
 #property indicator_buffers 0
 #property indicator_plots   0
@@ -18,6 +20,7 @@
 
 int      g_last_rates_total = -1;
 datetime g_last_bar_time    = 0;
+int      g_prev_calculated  = -1;
 
 //+------------------------------------------------------------------+
 //| Build the object name for a rollover bar open time.              |
@@ -40,18 +43,30 @@ void DeleteAllBoundaryObjects()
   }
 
 //+------------------------------------------------------------------+
-//| Delete indicator objects older than the lookback start.          |
+//| Check whether a detected-name array contains an object name.     |
 //+------------------------------------------------------------------+
-void DeleteExpiredBoundaryObjects(const datetime lookback_start)
+bool ContainsBoundaryName(const string &names[], const string name)
+  {
+   const int count = ArraySize(names);
+   for(int i = 0; i < count; ++i)
+      if(names[i] == name)
+         return true;
+
+   return false;
+  }
+
+//+------------------------------------------------------------------+
+//| Delete prefix objects that no longer match a detected rollover.  |
+//+------------------------------------------------------------------+
+void PruneBoundaryObjects(const string &detected[])
   {
    for(int i = ObjectsTotal(0, -1, -1) - 1; i >= 0; --i)
      {
-      string name = ObjectName(0, i, -1, -1);
+      const string name = ObjectName(0, i, -1, -1);
       if(StringFind(name, CME_PREFIX) != 0)
          continue;
 
-      datetime object_time = (datetime)ObjectGetInteger(0, name, OBJPROP_TIME);
-      if(object_time < lookback_start)
+      if(!ContainsBoundaryName(detected, name))
          ObjectDelete(0, name);
      }
   }
@@ -61,11 +76,24 @@ void DeleteExpiredBoundaryObjects(const datetime lookback_start)
 //+------------------------------------------------------------------+
 void DrawBoundary(const datetime bar_time)
   {
-   string name = BoundaryObjectName(bar_time);
-   if(ObjectFind(0, name) < 0)
+   const string name = BoundaryObjectName(bar_time);
+   bool exists = (ObjectFind(0, name) >= 0);
+
+   if(exists &&
+      ObjectGetInteger(0, name, OBJPROP_TYPE) != OBJ_VLINE)
+     {
+      ObjectDelete(0, name);
+      exists = false;
+     }
+
+   if(!exists)
      {
       if(!ObjectCreate(0, name, OBJ_VLINE, 0, bar_time, 0.0))
+        {
+         PrintFormat("%s: ObjectCreate failed for %s, error=%d",
+                     __FUNCTION__, name, GetLastError());
          return;
+        }
      }
 
    ObjectSetInteger(0, name, OBJPROP_TIME, (long)bar_time);
@@ -101,15 +129,23 @@ void ScanBoundaries(const datetime &time[], const int rates_total)
    if(start < 1)
       start = 1;
 
+   string detected[];
+
    for(int i = start; i < rates_total; ++i)
      {
       const long gap    = (long)time[i] - (long)time[i - 1];
       const long excess = gap - timeframe_seconds;
       if(excess >= CME_GAP_MARGIN_SECONDS)
+        {
          DrawBoundary(time[i]);
+
+         const int n = ArraySize(detected);
+         ArrayResize(detected, n + 1);
+         detected[n] = BoundaryObjectName(time[i]);
+        }
      }
 
-   DeleteExpiredBoundaryObjects(lookback_start);
+   PruneBoundaryObjects(detected);
    ChartRedraw(0);
   }
 
@@ -121,6 +157,7 @@ int OnInit()
    DeleteAllBoundaryObjects();
    g_last_rates_total = -1;
    g_last_bar_time    = 0;
+   g_prev_calculated  = -1;
 
    // Above H1 the maintenance halt is not visible as a bar gap, so only
    // the cleanup above runs. This is a silent no-op by design.
@@ -153,14 +190,27 @@ int OnCalculate(const int rates_total,
                 const int &spread[])
   {
    if(rates_total <= 0)
+     {
+      DeleteAllBoundaryObjects();
+      g_last_rates_total = -1;
+      g_last_bar_time    = 0;
       return 0;
+     }
 
    if(PeriodSeconds(_Period) > CME_MAX_TIMEFRAME_SECONDS)
       return rates_total;
 
+   ArraySetAsSeries(time, false);
+
    const datetime newest_time = time[rates_total - 1];
 
+   // A positive-to-zero transition signals a history reload or backfill.
+   // Requiring the transition avoids rescanning on every tick when a
+   // zero-buffer indicator reports prev_calculated == 0 continuously.
+   const bool history_reloaded = (g_prev_calculated > 0 && prev_calculated == 0);
+
    if(g_last_rates_total == -1 ||
+      history_reloaded ||
       rates_total != g_last_rates_total ||
       newest_time != g_last_bar_time)
      {
@@ -169,6 +219,7 @@ int OnCalculate(const int rates_total,
       ScanBoundaries(time, rates_total);
      }
 
+   g_prev_calculated = prev_calculated;
    return rates_total;
   }
 //+------------------------------------------------------------------+
